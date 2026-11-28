@@ -547,4 +547,405 @@ async function connect(id, entry) {
         entry.fatal++;
         if (entry.fatal <= 3) {
           console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${activeId} Conexión cerrada (código ${reason}) intento ${entry.fatal}/3 → Reintentando...`));
-      
+      function scheduleRetry(id, delay) {
+  const entry = global.SUBS_ACTIVE.get(id);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(async () => {
+    if (global.SUBS_ACTIVE.get(id) !== entry) return;
+    try {
+      await connect(id, entry);
+    } catch (e) {
+      console.error(`[ ✿  ]  SUB-BOT ${id} error al reconectar »`, e?.message || e);
+      entry.retries++;
+      scheduleRetry(id, backoff(entry.retries));
+    }
+  }, delay);
+}
+
+async function joinChannels(sock, id) {
+  if (getFlag(id, 'channels')) return;
+  for (const value of Object.values(global.my || {})) {
+    if (typeof value === 'string' && value.endsWith('@newsletter')) {
+      await sock.newsletterFollow(value).catch(() => console.log(chalk.gray(`\n[ ✿ ] Error al seguir el canal ${value}`)));
+    }
+  }
+  try { setFlag(id, 'channels'); } catch {}
+}
+
+async function connect(id, entry) {
+  const ctx = entry.ctx;
+  const sessionFolder = path.join(SUBS_DIR, id);
+
+  const { state, saveCreds } = useSqlAuthState(id);
+  const version = await getVersion();
+  if (global.SUBS_ACTIVE.get(id) !== entry) return;
+
+  clearTimeout(entry.linkTimer);
+  if (!state.creds.registered) {
+    const left = ctx.linkDeadline - Date.now();
+    if (left <= 0) return abandon(id);
+    entry.linkTimer = setTimeout(() => abandon(id), left);
+    ctx.codeSent = false;
+  }
+
+  const sock = makeWASocket({
+    version,
+    logger,
+    printQRInTerminal: false,
+    browser: Browsers.windows('Chrome'),
+    auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, logger) },
+    shouldIgnoreJid: (jid) => jid.endsWith('@broadcast'),
+    markOnlineOnConnect: false,
+    generateHighQualityLinkPreview: true,
+    syncFullHistory: false,
+    keepAliveIntervalMs: 30_000,
+    msgRetryCounterCache,
+    userDevicesCache,
+    getMessage: async (key) => entry.store.get(key.remoteJid + ':' + key.id),
+  });
+  entry.sock = sock;
+  patchGroupMetadata(sock);
+
+  const rememberMessage = (m) => {
+    if (!m?.message || !m?.key?.id) return;
+    entry.store.set(m.key.remoteJid + ':' + m.key.id, m.message);
+    if (entry.store.size > MSG_LIMIT) entry.store.delete(entry.store.keys().next().value);
+  };
+
+  const baseSendMessage = sock.sendMessage.bind(sock);
+  sock.sendMessage = async (...args) => {
+    const sent = await baseSendMessage(...args);
+    rememberMessage(sent);
+    return sent;
+  };
+
+  sock.isInit = false;
+  sock.commandTriggered = ctx.isCommand;
+  sock.triggerSender = ctx.senderId;
+  sock.triggerChatId = ctx.chatId;
+  sock.triggerClient = ctx.client;
+  sock.triggerIsCode = ctx.isCode;
+  sock.sessionFolder = sessionFolder;
+  sock.sessionId = id;
+
+  sock.ev.on('creds.update', saveCreds);
+
+  sock.decodeJid = (jid) => {
+    if (!jid) return jid;
+    if (/:\d+@/.test(jid)) {
+      const decode = jidDecode(jid) || {};
+      return (decode.user && decode.server && decode.user + '@' + decode.server) || jid;
+    }
+    return jid;
+  };
+
+  let bootTime = Date.now();
+  let botReady = false;
+
+  const processMessage = async (raw) => {
+    try {
+      if (!raw?.message || raw.key?.remoteJid === 'status@broadcast') return;
+      const ts = Number(raw.messageTimestamp);
+      if (ts && ts * 1000 < bootTime - 15_000) return;
+      if (raw.message.ephemeralMessage) raw.message = raw.message.ephemeralMessage.message;
+      raw.sender = sock.decodeJid(await resolveSender(sock, raw));
+      const m = await smsg(sock, raw);
+      if (typeof handler === 'function') await handler(sock, m);
+    } catch (err) {
+      console.error('[ ✿  ]  Main Sub »', err?.message || err);
+    }
+  };
+
+  sock.ev.on('messages.upsert', ({ messages, type }) => {
+    if (!botReady || type !== 'notify') return;
+    for (const raw of messages) {
+      rememberMessage(raw);
+      if (!raw?.message) continue;
+      processMessage(raw);
+    }
+  });
+
+  try { await events(sock, null); } catch (err) { console.log(chalk.gray(`[ EVENT ERROR  ]  → ${err}`)); }
+
+  const handleQr = async (qr) => {
+    const { client, msg, chatId, caption, isCode } = ctx;
+    if (entry.linked || !client || !msg || !chatId) return;
+
+    if (isCode) {
+      if (ctx.codeSent) return;
+      ctx.codeSent = true;
+      try {
+        let code = await sock.requestPairingCode(ctx.phone, getPairingCode());
+        code = code.match(/.{1,4}/g)?.join('-') || code;
+        const msg1 = await msg.reply(caption);
+        const msg2 = await msg.reply(code);
+        ctx.codeMsgs = [msg1, msg2];
+        ctx.deleteTimer = scheduleDelete(client, chatId, ctx.codeMsgs);
+      } catch (err) {
+        ctx.codeSent = false;
+        console.error('[Código Error]', err);
+      }
+      return;
+    }
+
+    try {
+      if (ctx.qrMsg?.key) { try { await client.sendMessage(chatId, { delete: ctx.qrMsg.key }); } catch {} }
+      ctx.qrMsg = await client.sendMessage(msg.chat, { image: await qrcode.toBuffer(qr, { scale: 8 }), caption }, { quoted: msg });
+    } catch (err) {
+      console.error('[QR Error]', err);
+    }
+  };
+
+  sock.ev.on('connection.update', async ({ connection, lastDisconnect, isNewLogin, qr }) => {
+    if (isNewLogin) sock.isInit = false;
+    if (qr) await handleQr(qr);
+
+    if (connection === 'open') {
+      bootTime = Date.now();
+      botReady = true;
+      entry.linked = true;
+      entry.retries = 0;
+      entry.fatal = 0;
+      clearTimeout(entry.linkTimer);
+
+      sock.uptime = Date.now();
+      sock.isInit = true;
+      sock.userId = cleanJid(sock.user?.id);
+
+      const i = global.conns.findIndex((c) => c.userId === sock.userId);
+      if (i >= 0) global.conns[i] = sock; else global.conns.push(sock);
+
+      console.log(chalk.gray(`[ ✿  ]  SUB-BOT conectado: ${sock.userId}`));
+      joinChannels(sock, id).catch(() => {});
+
+      if (ctx.qrMsg?.key && ctx.client) {
+        try { await ctx.client.sendMessage(ctx.chatId || ctx.msg.chat, { delete: ctx.qrMsg.key }); } catch {}
+        ctx.qrMsg = null;
+      }
+      if (sock.commandTriggered && !getFlag(id, 'msg_sent') && ctx.client && ctx.msg) {
+        try {
+          await ctx.client.sendMessage(ctx.msg.chat, { text: `✎ Has conectado un nuevo socket de tipo *SUB BOT*.` }, { quoted: ctx.msg });
+          setFlag(id, 'msg_sent');
+          sock.commandTriggered = false;
+        } catch (err) {
+          console.error('[Aviso Sub Error]', err?.message || err);
+        }
+      }
+    }
+
+    if (connection === 'close') {
+      const activeId = sock.sessionId || id;
+      dispose(sock);
+      removeFromConns(sock);
+      if (global.SUBS_ACTIVE.get(activeId) !== entry) return;
+
+      if (!sessionExists(activeId)) { stopSubBot(activeId); return; }
+
+      const reason = lastDisconnect?.error?.output?.statusCode || 0;
+
+      if (reason === DisconnectReason.connectionReplaced) {
+        console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${activeId} reemplazado por otra conexión. Detenido.`));
+        global.SUBS_STOPPED.add(activeId);
+        stopSubBot(activeId);
+        return;
+      }
+
+      if (reason === DisconnectReason.loggedOut || reason === DisconnectReason.forbidden) {
+        entry.fatal++;
+        if (entry.fatal <= 3) {
+          console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${activeId} Conexión cerrada (código ${reason}) intento ${entry.fatal}/3 → Reintentando...`));
+          scheduleRetry(activeId, 3000);
+          return;
+        }
+        if (reason === DisconnectReason.loggedOut) {
+          console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${activeId} Falló tras 3 intentos. Eliminando sesión.`));
+          try { deleteSession(activeId); } catch (e) {}
+        } else {
+          console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${activeId} restringido (403). Se conserva la sesión.`));
+          global.SUBS_STOPPED.add(activeId);
+        }
+        stopSubBot(activeId);
+        return;
+      }
+
+      if (reason === DisconnectReason.restartRequired) {
+        scheduleRetry(activeId, 1000);
+        return;
+      }
+
+      entry.retries++;
+      scheduleRetry(activeId, backoff(entry.retries));
+    }
+  });
+}
+
+export async function startSubBot(
+  msg,
+  client,
+  caption = '',
+  isCode = false,
+  phone = '',
+  chatId = '',
+  isCommand = false,
+) {
+  const id = phone || cleanJid(msg?.sender || '');
+  if (!id) throw new Error('startSubBot: no se pudo determinar el id de la sesión');
+
+  const active = global.SUBS_ACTIVE.get(id);
+  if (active) return active.sock;
+  global.SUBS_STOPPED.delete(id);
+
+  const entry = {
+    sock: null,
+    ctx: {
+      msg, client, caption, isCode, chatId, isCommand,
+      phone: phone || id,
+      senderId: msg?.sender,
+      startedAt: Date.now(),
+      linkDeadline: Date.now() + LINK_TIMEOUT_MS,
+      codeSent: false,
+      codeMsgs: null,
+      deleteTimer: null,
+      qrMsg: null,
+    },
+    retries: 0,
+    fatal: 0,
+    timer: null,
+    linkTimer: null,
+    linked: false,
+    store: new Map(),
+  };
+  global.SUBS_ACTIVE.set(id, entry);
+
+  try {
+    await connect(id, entry);
+  } catch (e) {
+    stopSubBot(id);
+    throw e;
+  }
+  return entry.sock;
+}
+
+function countSubs() {
+  const pending = [...global.SUBS_ACTIVE.values()].filter((e) => !e.linked).length;
+  return countLinked() + pending;
+}
+
+export default {
+  command: ['code', 'qr'],
+  category: 'socket',
+  description: 'pide un codigo o qr para ser sub-bot',
+  run: async ({ msg, sock: client, args, command }) => {
+    const isCode = /^(code)$/.test(command);
+    const isLid = msg.sender.endsWith('@lid');
+
+    const user = await db.getUser(msg.sender);
+
+    const senderNumber = msg.sender.replace(/[^0-9]/g, '');
+    const isOwner = [].concat(global.owner || []).some((o) => String(o).replace(/[^0-9]/g, '') === senderNumber);
+
+    // 1. Extraemos el teléfono si el usuario especificó uno como argumento
+    let phone = args[0] ? args[0].replace(/\D/g, '') : '';
+
+    // 2. Si no hay teléfono ingresado, aplicamos la resolución robusta de LID y emisor
+    if (!phone) {
+      if (isLid) {
+        try {
+          const alt = msg.key?.participantAlt || msg.key?.remoteJidAlt;
+          if (typeof alt === 'string' && alt.endsWith('@s.whatsapp.net')) {
+            phone = alt.split('@')[0].replace(/[^0-9]/g, '');
+          } else {
+            const pn = await client.signalRepository?.lidMapping?.getPNForLID?.(msg.sender);
+            if (typeof pn === 'string' && pn.includes('@s.whatsapp.net')) {
+              phone = pn.split('@')[0].replace(/[^0-9]/g, '');
+            }
+          }
+        } catch (e) {}
+      }
+      if (!phone) {
+        phone = msg.sender.split('@')[0].replace(/[^0-9]/g, '');
+      }
+    }
+
+    const toCancel = new Set();
+    for (const [id, e] of global.SUBS_ACTIVE) {
+      if (!e.linked && e.ctx.senderId === msg.sender) toCancel.add(id);
+    }
+
+    if (phone) {
+      const active = global.SUBS_ACTIVE.get(phone);
+      if (active?.linked) {
+        return client.reply(msg.chat, `✎ Ese número ya tiene un *SUB BOT* activo.`, msg);
+      }
+    }
+
+    if (!isOwner) {
+      const recent = [...toCancel]
+        .map((id) => global.SUBS_ACTIVE.get(id)?.ctx.startedAt || 0)
+        .find((t) => Date.now() - t < REPLACE_MIN_MS);
+      if (recent) {
+        return client.reply(
+          msg.chat,
+          `❖ Espera *${Math.ceil((REPLACE_MIN_MS - (Date.now() - recent)) / 1000)} segundos* antes de pedir otro código.`,
+          msg,
+        );
+      }
+    }
+
+    const wait = (user.Subs || 0) + COOLDOWN_MS - Date.now();
+    if (!isOwner && toCancel.size === 0 && wait > 0) {
+      return client.reply(
+        msg.chat,
+        `❖ Debes esperar *${msToTime(wait)}* para volver a intentar vincular un socket.`,
+        msg,
+      );
+    }
+
+    for (const id of toCancel) await cancelPending(id);
+
+    const maxSubs = global.maxSubs || MAX_SUBS_DEFAULT;
+    const subsCount = countSubs();
+
+    if (subsCount >= maxSubs) {
+      return client.reply(
+        msg.chat,
+        `✎ Se ha alcanzado el límite de conexiones (${subsCount}/${maxSubs}) para registrar un \`Sub-Bot\`.`,
+        msg,
+      );
+    }
+
+    const rtx = '`✤` Vincula tu *cuenta* usando el *codigo.*\n\n> ✥ Sigue las *instrucciones*\n\n*›* Click en los *3 puntos*\n*›* Toque *dispositivos vinculados*\n*›* Vincular *nuevo dispositivo*\n*›* Selecciona *Vincular con el número de teléfono*';
+    const rtx2 = "`✤` Vincula tu *cuenta* usando *codigo qr.*\n\n> ✥ Sigue las *instrucciones*\n\n*›* Click en los *3 puntos*\n*›* Toque *dispositivos vinculados*\n*›* Vincular *nuevo dispositivo*\n*›* Escanea el código *QR.*";
+
+    const caption = isCode ? rtx : rtx2;
+
+    await startSubBot(msg, client, caption, isCode, phone, msg.chat, true);
+
+    if (!isOwner) await db.updateUser(msg.sender, 'Subs', Date.now());
+  }
+};
+
+async function cancelPending(id) {
+  const entry = global.SUBS_ACTIVE.get(id);
+  if (!entry || entry.linked) return false;
+  const { client, msg, chatId, qrMsg, codeMsgs, deleteTimer } = entry.ctx;
+  clearTimeout(deleteTimer);
+  stopSubBot(id);
+  try { deleteSession(id); } catch {}
+  if (client && (chatId || msg?.chat)) {
+    for (const m of [...(codeMsgs || []), qrMsg]) {
+      try { if (m?.key) await client.sendMessage(chatId || msg.chat, { delete: m.key }); } catch {}
+    }
+  }
+  return true;
+}
+
+function msToTime(duration) {
+  const seconds = Math.max(0, Math.ceil(duration / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (minutes) return `${minutes} minuto${minutes > 1 ? 's' : ''}, ${rest} segundo${rest !== 1 ? 's' : ''}`;
+  return `${rest} segundo${rest !== 1 ? 's' : ''}`;
+    }
+  
