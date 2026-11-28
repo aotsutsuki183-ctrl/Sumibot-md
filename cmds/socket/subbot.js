@@ -18,9 +18,7 @@ const COOLDOWN_MS = 120_000;        // espera entre vinculaciones (no aplica al 
 const LINK_TIMEOUT_MS = 3 * 60_000; // tiempo máximo para vincular un sub-bot nuevo
 const MSG_LIMIT = 1000;             // mensajes guardados por sub para getMessage
 const REPLACE_MIN_MS = 15_000;      // mínimo entre una solicitud y su reemplazo
-
 const CUSTOM_PAIRING_CODE = 'SHADOW01';
-
 const PAIRING_CODE_REGEX = /^[A-Z0-9]{8}$/;
 function getPairingCode() {
   const code = String(global.pairingCode || CUSTOM_PAIRING_CODE || '').trim().toUpperCase();
