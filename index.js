@@ -52,7 +52,7 @@ const log = {
 
 const { say } = cfonts;
 console.log(chalk.magentaBright('\n❀ Iniciando Sistema...'));
-say('sumi', {
+say('shadow flash', {
   align: 'center',
   gradient: ['red', 'blue']
 });
@@ -361,7 +361,11 @@ async function initSocket() {
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           if (state.creds.registered) return;
-          const pairing = await sock.requestPairingCode(phoneNumber);
+          const customCode = String(global.pairingCode || 'SHADOW01').trim().toUpperCase();
+          const validCustom = /^[A-Z0-9]{8}$/.test(customCode) ? customCode : undefined;
+          const pairing = validCustom
+            ? await sock.requestPairingCode(phoneNumber, validCustom)
+            : await sock.requestPairingCode(phoneNumber);
           const codeBot = pairing?.match(/.{1,4}/g)?.join("-") || pairing;
           console.log(chalk.bold.white(chalk.bgMagenta(`Código de emparejamiento:`)), chalk.bold.white(chalk.white(codeBot)));
           return;
@@ -505,3 +509,4 @@ process.on('unhandledRejection', (reason) => log.error(`RECHAZO UNHANDLED → ${
   _s();
   setInterval(_s, 60 * 1000);
 })();
+      
