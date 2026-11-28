@@ -568,21 +568,6 @@ async function connect(id, entry) {
 });
 }
 
-  const entry = global.SUBS_ACTIVE.get(id);
-  if (!entry) return;
-  clearTimeout(entry.timer);
-  entry.timer = setTimeout(async () => {
-    if (global.SUBS_ACTIVE.get(id) !== entry) return;
-    try {
-      await connect(id, entry);
-    } catch (e) {
-      console.error(`[ ✿  ]  SUB-BOT ${id} error al reconectar »`, e?.message || e);
-      entry.retries++;
-      scheduleRetry(id, backoff(entry.retries));
-    }
-  }, delay);
-}
-
 async function joinChannels(sock, id) {
   if (getFlag(id, 'channels')) return;
   for (const value of Object.values(global.my || {})) {
