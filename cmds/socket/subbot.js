@@ -545,7 +545,29 @@ async function connect(id, entry) {
         entry.fatal++;
         if (entry.fatal <= 3) {
           console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${activeId} Conexión cerrada (código ${reason}) intento ${entry.fatal}/3 → Reintentando...`));
-       function scheduleRetry(id, delay) {
+        scheduleRetry(activeId, 3000);
+        return;
+      }
+      if (reason === DisconnectReason.loggedOut) {
+        console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${activeId} Falló tras 3 intentos. Eliminando sesión.`));
+        try { deleteSession(activeId); } catch (e) {}
+      } else {
+        console.log(chalk.gray(`[ ✿  ]  SUB-BOT ${activeId} restringido (403). Se conserva la sesión.`));
+        global.SUBS_STOPPED.add(activeId);
+      }
+      stopSubBot(activeId);
+      return;
+    }
+    if (reason === DisconnectReason.restartRequired) {
+      scheduleRetry(activeId, 1000);
+      return;
+    }
+    entry.retries++;
+    scheduleRetry(activeId, backoff(entry.retries));
+  }
+});
+}
+
   const entry = global.SUBS_ACTIVE.get(id);
   if (!entry) return;
   clearTimeout(entry.timer);
