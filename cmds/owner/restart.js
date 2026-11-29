@@ -1,26 +1,33 @@
-import { updateSettings } from '../../lib/system/database.js';
+import db from '#db'
 
 export default {
-  command: ['restart'],
+  command: ['restart', 'reiniciar'],
   category: 'owner',
-  description: 'Reiniciar el host.',
+  description: 'Reiniciar el host y avisar cuando vuelva a estar activo.',
   isOwner: true,
   run: async ({ msg, sock }) => {
-    const botJid = sock.user.id.split(':')[0] + '@s.whatsapp.net';
+    const botJid = sock.user.id.split(':')[0] + '@s.whatsapp.net'
 
     try {
-      updateSettings(botJid, 'restartFor', msg.sender);
+      await db.updateSettings(botJid, 'restartFor', msg.sender)
+      await db.updateSettings(botJid, 'restartChat', msg.chat)
+      await db.updateSettings(botJid, 'restartTime', Date.now())
     } catch (e) {
-      console.error('No se pudo guardar restartFor:', e);
+      console.error('No se pudo guardar datos de reinicio:', e)
     }
 
-    await sock.reply(msg.chat, `✎ Reiniciando el Socket...\n> *Espere un momento...*`, msg);
+    await sock.reply(
+      msg.chat,
+      `✎ Reiniciando el Socket...\n> *Te avisaré aquí en cuanto vuelva a estar activo.*`,
+      msg
+    )
+
     setTimeout(() => {
       if (process.send) {
-        process.send("restart");
+        process.send('restart')
       } else {
-        process.exit(0);
+        process.exit(0)
       }
-    }, 3000);
+    }, 3000)
   },
-};
+}
