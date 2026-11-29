@@ -333,7 +333,7 @@ async function procesarAccion(sock, msg, accion, prefix) {
 export default {
   command: ['arcade', 'minijuegos'],
   category: 'games',
-  description: 'Arcade interactivo con minijuegos por botones. Usa .arcade.',
+  description: 'Arcade interactivo con minijuegos por botones. Usa el comando arcade.',
 
   run: async ({ sock, msg, args, usedPrefix }) => {
     limpiarPartidas();
