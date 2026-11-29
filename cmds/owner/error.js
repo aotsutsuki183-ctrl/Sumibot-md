@@ -1,56 +1,47 @@
 import fs from 'fs'
 import path from 'path'
 
-const RUTA_ERRORES = path.resolve('./tmp/last_errors.log')
+const RUTA_ERRORES = path.resolve('./lib/system/errors.log')
 
-function asegurarCarpeta() {
-  const dir = path.dirname(RUTA_ERRORES)
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true })
-  }
-}
-
-export function registrarErrorBot(origen, err) {
+export function guardarError(origen, error) {
   try {
-    asegurarCarpeta()
+    const dir = path.dirname(RUTA_ERRORES)
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+
     const fecha = new Date().toLocaleString('es-PE', { hour12: false })
-    const detalle = err?.stack || err?.message || String(err)
-    const entrada = `\n=== [${fecha}] (${origen}) ===\n${detalle}\n`
-    fs.appendFileSync(RUTA_ERRORES, entrada, 'utf8')
+    const detalle = error?.stack || error?.message || String(error)
+    const bloque = `\n=== [${fecha}] (${origen}) ===\n${detalle}\n`
+
+    fs.appendFileSync(RUTA_ERRORES, bloque, 'utf8')
   } catch {}
 }
 
 export default {
-  command: ['error', 'errors', 'errlog'],
+  command: ['error', 'errors', 'vererror'],
   category: 'owner',
-  description: 'Ver, limpiar o probar el registro de errores del bot.',
+  description: 'Muestra, prueba o limpia los errores registrados del bot.',
   isOwner: true,
   run: async ({ sock, msg, args }) => {
-    const sub = (args?.[0] || '').toLowerCase()
+    const accion = (args?.[0] || '').toLowerCase()
 
-    // Limpiar registro de errores
-    if (sub === 'clear' || sub === 'limpiar' || sub === 'del') {
-      if (fs.existsSync(RUTA_ERRORES)) {
-        fs.unlinkSync(RUTA_ERRORES)
-      }
-      return await sock.reply(msg.chat, '🗑️ *Registro de errores eliminado.*', msg)
+    if (accion === 'clear' || accion === 'limpiar' || accion === 'del') {
+      if (fs.existsSync(RUTA_ERRORES)) fs.unlinkSync(RUTA_ERRORES)
+      return await sock.reply(msg.chat, '🗑️ *Registro de errores limpiado correctamente.*', msg)
     }
 
-    // Probar un error controlado para verificar el comando
-    if (sub === 'test' || sub === 'prueba') {
-      registrarErrorBot('comando:error test', new Error('Error de prueba generado por el dueño'))
+    if (accion === 'test' || accion === 'prueba') {
+      guardarError('prueba_manual', new Error('Error de prueba ejecutado desde WhatsApp'))
       return await sock.reply(
         msg.chat,
-        '🧪 *Error de prueba registrado.* Escribe `.error` para verlo.',
+        '🧪 *Error de prueba guardado.* Escribe `.error` para verlo.',
         msg
       )
     }
 
-    // Mostrar últimos errores guardados
     if (!fs.existsSync(RUTA_ERRORES)) {
       return await sock.reply(
         msg.chat,
-        '✅ *No hay errores registrados por ahora.*\n\n> Usa `.error test` para probar o `.error clear` para limpiar.',
+        '✅ *No hay errores registrados.*\n\n> Usa `.error test` para probar o `.error clear` para limpiar.',
         msg
       )
     }
@@ -60,14 +51,13 @@ export default {
       return await sock.reply(msg.chat, '✅ *El registro de errores está vacío.*', msg)
     }
 
-    // Limita a los últimos 2500 caracteres para que WhatsApp no corte el mensaje
-    const recortado = contenido.length > 2500 ? '...\n' + contenido.slice(-2500) : contenido
+    const textoFinal = contenido.length > 2500 ? '...\n' + contenido.slice(-2500) : contenido
 
     await sock.sendMessage(
       msg.chat,
       {
         text:
-          `⚠️ *Últimos errores del bot:*\n\`\`\`${recortado}\`\`\`\n\n` +
+          `⚠️ *Últimos errores registrados:*\n\`\`\`${textoFinal}\`\`\`\n\n` +
           `> *.error clear* para borrar · *.error test* para probar`,
       },
       { quoted: msg }
