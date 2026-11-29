@@ -4,6 +4,7 @@ import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
 import { getCachedMeta, setCachedMeta } from '#serialize';
+import { guardarError } from './cmds/owner/error.js';
 
 const _h1 = "MTI4";
 const _h2 = "MTc4"; 
@@ -480,27 +481,4 @@ export default async (sock, msg) => {
 
     try {
       const declared = permSources.map(s => s.category).find(c => typeof c === 'string');
-      const dirParts = String(pluginObj?.dirname || '').toLowerCase().split(/[\\/]/);
-      const category = String(declared || ['economy', 'gacha', 'socket'].find(c => dirParts.includes(c)) || '').toLowerCase();
-
-      const noReward = needs('isAdmin') || NO_REWARD_CATEGORIES.includes(category);
-      const rw = noReward ? { exp: 0, coins: 0 } : (CATEGORY_REWARDS[category] || DEFAULT_REWARD);
-
-      const nowTs = Date.now();
-      const lastTs = rewardCooldown.get(msg.sender) || 0;
-      if ((rw.exp || rw.coins) && nowTs - lastTs >= REWARD_COOLDOWN_MS) {
-        rewardCooldown.set(msg.sender, nowTs);
-        if (rewardCooldown.size > 5000) {
-          for (const [k, t] of rewardCooldown) if (nowTs - t > REWARD_COOLDOWN_MS) rewardCooldown.delete(k);
-        }
-        if (rw.exp) db.updateUser(msg.sender, 'exp', (Number(db.getUser(msg.sender).exp) || 0) + rw.exp);
-        if (rw.coins) db.updateChatUser(msg.chat, msg.sender, 'coins', (Number(db.getChatUser(msg.chat, msg.sender).coins) || 0) + rw.coins);
-      }
-    } catch (e) {
-      console.error(chalk.gray(`[ ✿ ] Error recompensas: ${e.message}`));
-    }
-  } catch (error) {
-    console.error('[HANDLER CRITICAL ERROR]', error);
-    return msg.reply('❌ Ocurrió un error inesperado al procesar este comando.');
-  }
-};
+      const dirParts = String(pluginObj?.dirname || '').toLowerCase().
