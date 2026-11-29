@@ -17,9 +17,9 @@ if (!fs.existsSync(vendorDir)) {
 }
 
 try {
-  console.log('[Bot] Procesando copia de módulos desde vendor...');
+  console.log('[Bot] Procesando copia de m贸dulos desde vendor...');
 
-  // 2. Copiar módulo universal: curve25519-js
+  // 2. Copiar m贸dulo universal: curve25519-js
   const curveVendor = path.join(vendorDir, 'curve25519-js');
   const curveTarget = path.join(nodeModulesDir, 'curve25519-js');
 
@@ -31,10 +31,10 @@ try {
     console.log('[Bot] Copiando curve25519-js...');
     fs.cpSync(curveVendor, curveTarget, { recursive: true, force: true });
   } else {
-    console.warn(`[Bot] No se encontró curve25519-js en ${curveVendor}`);
+    console.warn(`[Bot] No se encontr贸 curve25519-js en ${curveVendor}`);
   }
 
-  // 3. Copiar módulos específicos por arquitectura
+  // 3. Copiar m贸dulos espec铆ficos por arquitectura
   if (arch === 'arm' || arch === 'arm64') {
     // -- baileys --
     const baileysVendor = path.join(vendorDir, `baileys-${arch}`);
@@ -48,7 +48,7 @@ try {
       console.log(`[Bot] Copiando baileys para ${arch}...`);
       fs.cpSync(baileysVendor, baileysTarget, { recursive: true, force: true });
     } else {
-      console.warn(`[Bot] No se encontró baileys en ${baileysVendor}`);
+      console.warn(`[Bot] No se encontr贸 baileys en ${baileysVendor}`);
     }
 
     // -- libsignal --
@@ -63,10 +63,10 @@ try {
       console.log(`[Bot] Copiando libsignal para ${arch}...`);
       fs.cpSync(libsignalVendor, libsignalTarget, { recursive: true, force: true });
     } else {
-      console.warn(`[Bot] No se encontró libsignal en ${libsignalVendor}`);
+      console.warn(`[Bot] No se encontr贸 libsignal en ${libsignalVendor}`);
     }
   } else if (arch === 'x64') {
-    // -- baileys estándar --
+    // -- baileys est谩ndar --
     const baileysVendor = path.join(vendorDir, 'baileys');
     const baileysTarget = path.join(nodeModulesDir, 'baileys');
 
@@ -75,18 +75,27 @@ try {
         console.log('[Bot] Eliminando node_modules/baileys anterior...');
         fs.rmSync(baileysTarget, { recursive: true, force: true });
       }
-      console.log('[Bot] Copiando baileys estándar (x64)...');
+      console.log('[Bot] Copiando baileys est谩ndar (x64)...');
       fs.cpSync(baileysVendor, baileysTarget, { recursive: true, force: true });
     } else {
-      console.warn(`[Bot] No se encontró baileys estándar en ${baileysVendor}`);
+      console.warn(`[Bot] No se encontr贸 baileys est谩ndar en ${baileysVendor}`);
     }
   } else {
     console.log(`[Bot] Entorno ${arch}: Se conservan baileys y libsignal por defecto de npm.`);
   }
 
-  console.log('[Bot] Reemplazo de módulos finalizado correctamente.');
+  const baileysManifest = path.join(nodeModulesDir, 'baileys', 'package.json');
+  if (fs.existsSync(baileysManifest)) {
+    const required = JSON.parse(fs.readFileSync(baileysManifest, 'utf8')).dependencies || {};
+    const missing = Object.keys(required).filter(name => ![
+      path.join(nodeModulesDir, 'baileys', 'node_modules', name, 'package.json'),
+      path.join(nodeModulesDir, name, 'package.json')
+    ].some(p => fs.existsSync(p)));
+    if (missing.length) throw new Error('Dependencias faltantes de Baileys: ' + missing.join(', ') + '. Ejecuta npm install con el package.json corregido.');
+  }
+  console.log('[Bot] Reemplazo de m贸dulos finalizado correctamente.');
 } catch (error) {
-  console.error('[Bot] Error durante la copia de módulos:', error.message);
+  console.error('[Bot] Error durante la copia de m贸dulos:', error.message);
   process.exit(1);
 }
 
