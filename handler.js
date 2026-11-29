@@ -469,3 +469,67 @@ export default async (sock, msg) => {
 
     db.updateUser(msg.sender, 'usedcommands', (Number(db.getUser(msg.sender).usedcommands) || 0) + 1);
     if (msg.pushName && msg.pushName !== user2.name) db.updateUser(msg.sender, 'name', msg.pushName)
+
+    db.updateSettings(botJid, 'commandsejecut', (Number(db.getSettings(botJid).commandsejecut) || 0) + 1);
+
+    const stats = db.getChatUser(msg.chat, msg.sender).stats || {};
+    if (!stats[today]) stats[today] = { msgs: 0, cmds: 0 };
+    stats[today].cmds = (Number(stats[today].cmds) || 0) + 1;
+    db.updateChatUser(msg.chat, msg.sender, 'stats', stats);
+
+    const runFn = typeof cmdData.run === 'function' ? cmdData.run : (typeof cmdData === 'function' ? cmdData : null);
+
+    if (!runFn) {
+      return msg.reply(`⚠️ El comando *${command}* no tiene una función de ejecución válida.`);
+    }
+
+    await runFn({
+      msg,
+      sock,
+      args,
+      command,
+      usedPrefix,
+      text,
+      settings,
+      groupMetadata,
+      participants,
+      isAdmins,
+      isBotAdmins,
+      isOwner,
+      isDev,
+      isStaff,
+      isInv,
+      __dirname: global.plugins[cmdData.pluginKey]?.dirname
+    });
+
+    try {
+      const declared = permSources.map(s => s.category).find(c => typeof c === 'string');
+      const dirParts = String(pluginObj?.dirname || '').toLowerCase().split(/[\\/]/);
+      const category = String(declared || ['economy', 'gacha', 'socket'].find(c => dirParts.includes(c)) || '').toLowerCase();
+
+      const noReward = needs('isAdmin') || NO_REWARD_CATEGORIES.includes(category);
+      const rw = noReward ? { exp: 0, coins: 0 } : (CATEGORY_REWARDS[category] || DEFAULT_REWARD);
+
+      const nowTs = Date.now();
+      const lastTs = rewardCooldown.get(msg.sender) || 0;
+
+      if ((rw.exp || rw.coins) && nowTs - lastTs >= REWARD_COOLDOWN_MS) {
+        rewardCooldown.set(msg.sender, nowTs);
+
+        if (rewardCooldown.size > 5000) {
+          for (const [k, t] of rewardCooldown) {
+            if (nowTs - t > REWARD_COOLDOWN_MS) rewardCooldown.delete(k);
+          }
+        }
+
+        if (rw.exp) db.updateUser(msg.sender, 'exp', (Number(db.getUser(msg.sender).exp) || 0) + rw.exp);
+        if (rw.coins) db.updateChatUser(msg.chat, msg.sender, 'coins', (Number(db.getChatUser(msg.chat, msg.sender).coins) || 0) + rw.coins);
+      }
+    } catch (e) {
+      console.error(chalk.gray(`[ ✿ ] Error recompensas: ${e.message}`));
+    }
+  } catch (error) {
+    console.error('[HANDLER CRITICAL ERROR]', error);
+    return msg.reply('❌ Ocurrió un error inesperado al procesar este comando.');
+  }
+};
