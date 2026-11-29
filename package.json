@@ -1,12 +1,14 @@
 {
-  "name": "sumi",
+  "name": "shadow",
   "version": "release-1.0",
   "description": "WhatsApp multi Device, updated with better performance",
   "main": "index.js",
   "type": "module",
   "scripts": {
-   "postinstall": "node scripts/postinstall.js", 
-   "start": "node index.js"
+    "postinstall": "node scripts/postinstall.js",
+    "start": "node index.js",
+    "check:apis": "node scripts/check-apis.js",
+    "check:runtime": "node scripts/check-runtime.js"
   },
   "imports": {
     "#serialize": "./lib/serialize.js",
@@ -15,7 +17,8 @@
     "#cmdsloader": "./lib/system/cmdsloader.js",
     "#subs": "./cmds/socket/subbot.js",
     "#events": "./cmds/events.js",
-    "#cmds/*": ["./cmds/*.js"
+    "#cmds/*": [
+      "./cmds/*.js"
     ]
   },
   "keywords": [
@@ -64,10 +67,18 @@
     "pg": "^8.11.3",
     "@ffmpeg-installer/ffmpeg": "latest",
     "ytdl-core": "^4.11.5",
-    "pg": "^8.11.3",
-    "@ffmpeg-installer/ffmpeg": "latest",
-    "ytdl-core": "^4.11.5",
-    "@napi-rs/canvas": "^0.1.65"
+    "@napi-rs/canvas": "^0.1.65",
+    "@adiwajshing/keyed-db": "^0.2.4",
+    "@cacheable/node-cache": "^1.4.0",
+    "async-mutex": "^0.5.0",
+    "fflate": "^0.8.2",
+    "long": "^5.2.3",
+    "lru-cache": "^11.2.6",
+    "music-metadata": "^11.12.3",
+    "p-queue": "^9.1.0",
+    "protobufjs": "^7.5.5",
+    "whatsapp-rust-bridge": "0.5.5",
+    "curve25519-js": "^0.0.4"
   },
   "allowScripts": {
     "protobufjs@7.6.6": true
