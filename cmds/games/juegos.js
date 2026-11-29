@@ -40,7 +40,7 @@ function botonSeleccion(title, rows, prefix, sectionTitle = 'Shadow Flash Arcade
     name: 'single_select',
     buttonParamsJson: JSON.stringify({
       title,
-      sections: [{ title: sectionTitle, rows: rows.map(row => ({ ...row, id: `${prefix}juegos ${row.id}` })) }]
+      sections: [{ title: sectionTitle, rows: rows.map(row => ({ ...row, id: `${prefix}arcade ${row.id}` })) }]
     })
   }];
 }
@@ -331,9 +331,9 @@ async function procesarAccion(sock, msg, accion, prefix) {
 }
 
 export default {
-  command: ['juegos', 'arcade'],
+  command: ['arcade', 'minijuegos'],
   category: 'games',
-  description: 'Arcade interactivo con minijuegos por botones.',
+  description: 'Arcade interactivo con minijuegos por botones. Usa .arcade.',
 
   run: async ({ sock, msg, args, usedPrefix }) => {
     limpiarPartidas();
