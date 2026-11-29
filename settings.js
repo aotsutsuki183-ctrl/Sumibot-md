@@ -10,11 +10,11 @@ const env = name => {
   const value = process.env[name]?.trim();
   return value && !/^(null|undefined|changeme|your_api_key)$/i.test(value) ? value : null;
 };
-const provider = (name, fallback, requiresKey = true) => {
+const provider = (name, fallback, requiresKey = true, originalKey = null) => {
   const url = new URL(env(`${name}_URL`) || fallback);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
     throw new Error(`URL inválida para ${name}: se necesita HTTPS sin credenciales ni parámetros`);
-  return { url: url.href.replace(/\/+$/, ''), key: requiresKey ? env(`${name}_API_KEY`) : null, requiresKey };
+  return { url: url.href.replace(/\/+$/, ''), key: requiresKey ? (env(`${name}_API_KEY`) || originalKey) : null, requiresKey };
 };
 
 global.owner = [
@@ -62,8 +62,8 @@ global.APIs = {
   delirius: provider('DELIRIUS', 'https://api.delirius.online'),
   zenzxz: provider('ZENZXZ', 'https://api.zenzxz.my.id'),
   siputzx: provider('SIPUTZX', 'https://api.siputzx.my.id', false),
-  evogb: provider('EVOGB', 'https://api.evogb.org'),
-  pollinations: provider('POLLINATIONS', 'https://gen.pollinations.ai'),
+  evogb: provider('EVOGB', 'https://api.evogb.org', true, "Apex-Predator2010"),
+  pollinations: provider('POLLINATIONS', 'https://gen.pollinations.ai', true, "sk_DqqXIJt\u2026"),
   nekosbest: provider('NEKOSBEST', 'https://nekos.best', false),
   lrclib: provider('LRCLIB', 'https://lrclib.net', false)
 };
