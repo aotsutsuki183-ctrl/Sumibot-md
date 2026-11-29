@@ -481,7 +481,7 @@ export default async (sock, msg) => {
 
     try {
       const declared = permSources.map(s => s.category).find(c => typeof c === 'string');
-      const dirParts = String(pluginObj?.dirname || '').toLowerCase().      const dirParts = String(pluginObj?.dirname || '').toLowerCase().split(/[\\/]/);
+            const dirParts = String(pluginObj?.dirname || '').toLowerCase().split(/[\\/]/);
       const category = String(declared || ['economy', 'gacha', 'socket'].find(c => dirParts.includes(c)) || '').toLowerCase();
 
       const noReward = needs('isAdmin') || NO_REWARD_CATEGORIES.includes(category);
