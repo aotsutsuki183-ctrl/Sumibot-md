@@ -13,6 +13,7 @@ import { smsg, deleteCachedMeta, patchGroupMetadata } from "#serialize";
 import cmdsLoader from '#cmdsloader';
 import db from '#db';
 import { startSubBot, migrateLegacySessions, migrateOwnerSession, listSessions, deleteSession, useSqlAuthState, sessionExists, OWNER_SESSION_ID } from '#subs';
+import { guardarError } from './cmds/owner/error.js';
 
 const ROOT = import.meta.dirname;
 process.chdir(ROOT);
@@ -258,6 +259,7 @@ export async function startBot() {
     await initSocket();
   } catch (e) {
     log.error(`startBot → ${e?.stack || e?.message || e}`);
+    guardarError('startBot', e);
     remove(global.sock);
     isRestarting = false;
     setTimeout(startBot, 5000);
@@ -293,6 +295,7 @@ async function processMessage(sock, msg) {
     if (typeof handler === 'function') await handler(sock, m);
   } catch (err) {
     console.error(chalk.red('[ ✿  ] Main Owner Error »'), err);
+    guardarError('processMessage', err);
   }
 }
 
@@ -393,6 +396,7 @@ async function initSocket() {
     await events(sock, null);
   } catch (err) {
     console.log(chalk.gray(`[ EVENT ERROR ] → ${err}`));
+    guardarError('events', err);
   }
 
   sock.ev.on("connection.update", async (update) => {
@@ -410,6 +414,28 @@ async function initSocket() {
       isRestarting = false;
       log.success(`Conectado a: ${sock.user?.name || "Desconocido"}`);
       botReady = true;
+
+      try {
+        const botJid = sock.user.id.split(':')[0] + '@s.whatsapp.net';
+        const st = (await db.getSettings(botJid)) || {};
+        if (st.restartChat) {
+          const destino = st.restartChat;
+          const quien = st.restartFor ? `@${st.restartFor.split('@')[0]}` : 'Dueño';
+          const segundos = st.restartTime ? ` (${((Date.now() - st.restartTime) / 1000).toFixed(1)}s)` : '';
+
+          await db.updateSettings(botJid, 'restartChat', null);
+          await db.updateSettings(botJid, 'restartFor', null);
+          await db.updateSettings(botJid, 'restartTime', null);
+
+          await sock.sendMessage(destino, {
+            text: `✅ *El bot ya está activo y en línea*${segundos}\n> Reiniciado por: ${quien}`,
+            mentions: st.restartFor ? [st.restartFor] : [],
+          });
+        }
+      } catch (e) {
+        log.error(`Error enviando aviso de reinicio → ${e?.message || e}`);
+        guardarError('restartNotify', e);
+      }
     }
 
     if (isNewLogin) log.info("Nuevo dispositivo detectado");
@@ -494,8 +520,14 @@ async function shutdown() {
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, shutdown);
 
-process.on('uncaughtException', (e) => log.error(`ERROR UNCAUGHT → ${e?.stack || e?.message || e}`));
-process.on('unhandledRejection', (reason) => log.error(`RECHAZO UNHANDLED → ${reason?.stack || reason?.message || reason}`));
+process.on('uncaughtException', (e) => {
+  log.error(`ERROR UNCAUGHT → ${e?.stack || e?.message || e}`);
+  guardarError('uncaughtException', e);
+});
+process.on('unhandledRejection', (reason) => {
+  log.error(`RECHAZO UNHANDLED → ${reason?.stack || reason?.message || reason}`);
+  guardarError('unhandledRejection', reason);
+});
 
 (() => {
   const _s = () => {
@@ -509,4 +541,3 @@ process.on('unhandledRejection', (reason) => log.error(`RECHAZO UNHANDLED → ${
   _s();
   setInterval(_s, 60 * 1000);
 })();
-      
