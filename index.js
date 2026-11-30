@@ -260,6 +260,8 @@ export async function startBot() {
   } catch (e) {
     log.error(`startBot → ${e?.stack || e?.message || e}`);
     guardarError('startBot', e);
+    botReady = false;
+    if (global.sock) global.sock.__shadowConnectionOpen = false;
     remove(global.sock);
     isRestarting = false;
     setTimeout(startBot, 5000);
@@ -299,6 +301,8 @@ async function processMessage(sock, msg) {
   }
 }
 
+const socketLogger = pino({ level: process.env.LOG_LEVEL || "silent" });
+
 async function initSocket() {
   bootTime = Date.now();
   await flushCreds();
@@ -317,7 +321,7 @@ async function initSocket() {
     }, 2000);
   };
 
-  const logger = pino({ level: process.env.LOG_LEVEL || "silent" });
+  const logger = socketLogger;
 
   const sock = makeWASocket({
     version,
@@ -330,13 +334,15 @@ async function initSocket() {
     generateHighQualityLinkPreview: true,
     shouldIgnoreJid: (jid) => jid.endsWith('@broadcast'),
     keepAliveIntervalMs: 30000,
-    connectTimeoutMs: 20000,
+    connectTimeoutMs: 60000,
     getMessage: async (key) => msgStore.get(key.remoteJid + ':' + key.id),
   });
 
   sock.isOwner = true;
   sock.isGuest = false;
 
+  sock.__shadowMainSocket = true;
+  sock.__shadowConnectionOpen = false;
   global.sock = sock;
   if (typeof patchGroupMetadata === 'function') patchGroupMetadata(sock);
   sock.ev.on("creds.update", saveCreds);
@@ -381,7 +387,7 @@ async function initSocket() {
   }
 
   sock.ev.on("messages.upsert", ({ messages, type }) => {
-    if (!botReady || type !== 'notify') return;
+    if (global.sock !== sock || !botReady || type !== 'notify') return;
     for (const msg of messages) {
       rememberMessage(msg);
       if (!msg?.message) { noteUndecryptable(msg); continue; }
@@ -400,6 +406,7 @@ async function initSocket() {
   }
 
   sock.ev.on("connection.update", async (update) => {
+    if (global.sock !== sock) return;
     const { qr, connection, lastDisconnect, isNewLogin, receivedPendingNotifications } = update;
 
     if (qr && (opcion == '1' || methodCodeQR)) {
@@ -408,6 +415,7 @@ async function initSocket() {
     }
 
     if (connection === "open") {
+      sock.__shadowConnectionOpen = true;
       bootTime = Date.now();
       reconexion = 0;
       forbiddenCount = 0;
@@ -446,6 +454,8 @@ async function initSocket() {
     }
 
     if (connection === "close") {
+      sock.__shadowConnectionOpen = false;
+      botReady = false;
       remove(sock);
       const reason = lastDisconnect?.error?.output?.statusCode || 0;
 

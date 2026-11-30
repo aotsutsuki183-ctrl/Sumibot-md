@@ -153,7 +153,7 @@ export default async (sock, msg) => {
 
   // Lee las respuestas de listas interactivas (single_select) de Baileys.
   // Los IDs de los botones incluyen el comando completo, por ejemplo: £arcade sfj:start:ttt
-  if (!body) {
+  {
     const nativeFlowResponse =
       msg.msg?.nativeFlowResponseMessage ??
       msg.msg?.interactiveResponseMessage?.nativeFlowResponseMessage ??
@@ -165,10 +165,11 @@ export default async (sock, msg) => {
     if (nativeFlowResponse?.paramsJson) {
       try {
         const params = JSON.parse(nativeFlowResponse.paramsJson);
-        body = params.id || params.row_id || params.rowId ||
-          params.selected_id || params.selectedRowId || params.selected_row_id || '';
+        const selected = params?.id || params?.row_id || params?.rowId ||
+          params?.selected_id || params?.selectedRowId || params?.selected_row_id;
+        if (typeof selected === 'string' && selected.length <= 1000) body = selected;
       } catch (error) {
-        console.error('[ARCADE] No se pudo leer la respuesta del botón:', error.message);
+        console.error('[BOTONES] No se pudo leer la respuesta del botón:', error.message);
       }
     }
   }
@@ -530,6 +531,8 @@ export default async (sock, msg) => {
     }
   } catch (error) {
     console.error('[HANDLER CRITICAL ERROR]', error);
-    return msg.reply('❌ Ocurrió un error inesperado al procesar este comando.');
+    if (error?.output?.statusCode === 428 || /connection closed/i.test(String(error?.message || ''))) return;
+    try { return await msg.reply('❌ Ocurrió un error inesperado al procesar este comando.'); }
+    catch (replyError) { console.warn('[HANDLER] No se pudo enviar el aviso:', replyError?.message); }
   }
 };

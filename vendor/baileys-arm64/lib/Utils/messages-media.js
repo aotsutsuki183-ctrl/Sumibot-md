@@ -43,6 +43,23 @@ const hkdfInfoKey = (type) => {
   const hkdfInfo = MEDIA_HKDF_KEY_MAPPING[type];
   return `WhatsApp ${hkdfInfo} Keys`;
 };
+// Wait for backpressure without leaving a losing Promise.race listener behind.
+const waitMediaDrain = (stream) => new Promise((resolve, reject) => {
+  const cleanup = () => {
+    stream.removeListener("drain", onDrain);
+    stream.removeListener("error", onError);
+    stream.removeListener("close", onClose);
+  };
+  const onDrain = () => { cleanup(); resolve(); };
+  const onError = (error) => { cleanup(); reject(error); };
+  const onClose = () => onError(new Error("Media write stream closed before drain"));
+  if (stream.destroyed || stream.closed) return onClose();
+  stream.once("drain", onDrain);
+  stream.once("error", onError);
+  stream.once("close", onClose);
+  if (stream.destroyed || stream.closed) onClose();
+  else if (!stream.writableNeedDrain) onDrain();
+});
 const getRawMediaUploadData = async (media, mediaType, logger) => {
   const { stream } = await getStream(media);
   logger?.debug("got stream for raw upload");
@@ -60,7 +77,7 @@ const getRawMediaUploadData = async (media, mediaType, logger) => {
       fileLength += data.length;
       hasher.update(data);
       if (!fileWriteStream.destroyed && !fileWriteStream.write(data)) {
-        await Promise.race([once(fileWriteStream, "drain"), once(fileWriteStream, "error").then(() => {})]);
+        await waitMediaDrain(fileWriteStream);
         if (streamError) throw streamError;
       }
     }
@@ -309,7 +326,7 @@ const encryptedStream = async (media, mediaType, { logger, saveOriginalFileIfReq
   const safeWrite = async (writeStream, buff) => {
     if (!writeStream || writeStream.destroyed || streamError) return;
     if (!writeStream.write(buff)) {
-      await Promise.race([once(writeStream, "drain"), once(writeStream, "error").then(() => {})]);
+      await waitMediaDrain(writeStream);
     }
   };
   const onChunk = async (buff) => {
